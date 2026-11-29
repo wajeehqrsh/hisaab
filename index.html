@@ -111,6 +111,13 @@ nav svg{width:20px;height:20px}
 .neutral{color:var(--muted)}
 .seg.three{grid-template-columns:repeat(3,1fr)}
 .req{color:var(--bad)}
+.fcard{display:grid;gap:6px}
+.fcard .top{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.fedit{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:10px 0;border-top:1px solid var(--line)}
+.fedit:first-child{border-top:0}
+.fedit .full{grid-column:1/-1;display:flex;gap:8px;align-items:center}
+.item .grow{cursor:pointer}
+.sheet .del{background:none;border:0;color:var(--bad);font-weight:650;padding:6px}
 </style>
 </head>
 <body>
@@ -144,6 +151,8 @@ const blank = () => ({ budget:{salary:0,categories:[]}, accounts:[], expenses:[]
 function load(k, d){ try{ const v=localStorage.getItem(k); return v? JSON.parse(v) : d; }catch(e){ return d; } }
 let D = load(KEY, null) || blank();
 let C = load(CFG, { url:'', token:'', dirty:false, lastSync:0 });
+function normalize(){ D.funds = D.funds || []; D.budget = D.budget || {salary:0,categories:[]}; D.budget.byMonth = D.budget.byMonth || {}; }
+normalize();
 function persist(){ try{ localStorage.setItem(KEY, JSON.stringify(D)); localStorage.setItem(CFG, JSON.stringify(C)); }catch(e){ toast('Phone storage full hai'); } }
 function change(){ D.updatedAt = Date.now(); C.dirty = true; persist(); render(); scheduleSync(); }
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2,7);
@@ -167,7 +176,7 @@ async function sync(manual){
   try{
     const remote = await call({action:'pull'});
     const rs = remote.state;
-    if(rs && rs.updatedAt > D.updatedAt && !C.dirty){ D = rs; }
+    if(rs && rs.updatedAt > D.updatedAt && !C.dirty){ D = rs; normalize(); }
     else if(C.dirty || !rs || rs.updatedAt < D.updatedAt){ await call({action:'push', state:D}); }
     C.dirty = false; C.err = false; C.lastSync = Date.now(); persist(); render();
     if(manual) toast('Sync ho gaya');
@@ -178,7 +187,7 @@ window.addEventListener('online', () => sync());
 document.addEventListener('visibilitychange', () => { if(document.visibilityState==='visible') sync(); });
 
 /* ---------- helpers ---------- */
-const S = { tab:'home', month:new Date(), type:'out', editAcc:false, editLoan:false, editBudget:false };
+const S = { tab:'home', month:new Date(), type:'out', editAcc:false, editLoan:false, editBudget:false, editFund:false, editing:null };
 S.month = new Date(S.month.getFullYear(), S.month.getMonth(), 1);
 const $ = s => document.querySelector(s);
 const fmt = n => 'Rs ' + Math.round(Number(n)||0).toLocaleString('en-US');
@@ -187,9 +196,21 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 const ymd = d => d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
 const num = v => Math.round(Number(String(v).replace(/,/g,''))||0);
 function toast(m){ const t=document.createElement('div'); t.className='toast'; t.textContent=m; document.body.appendChild(t); setTimeout(()=>t.remove(),2000); }
-const cats = () => D.budget.categories || [];
+const ymKey = d => ymd(d).slice(0,7);
+/* budget per month: byMonth[YYYY-MM]; a month without its own budget uses the latest earlier one, else the base list */
+function catsFor(k){ const bm=D.budget.byMonth||{}; if(bm[k]) return bm[k]; const ks=Object.keys(bm).filter(x=>x<=k).sort(); return ks.length? bm[ks[ks.length-1]] : (D.budget.categories||[]); }
+const cats = () => catsFor(ymKey(S.month));
+function editableCats(){
+  const k=ymKey(S.month);
+  if(!D.budget.byMonth[k]) D.budget.byMonth[k]=JSON.parse(JSON.stringify(catsFor(k)));
+  return D.budget.byMonth[k];
+}
+function syncBaseCats(){ const k=ymKey(new Date()); if(D.budget.byMonth[k]) D.budget.categories=JSON.parse(JSON.stringify(D.budget.byMonth[k])); }
+const isFundId = id => typeof id==='string' && id.startsWith('fund:');
+function holder(id){ return isFundId(id) ? {obj:D.funds.find(f=>'fund:'+f.id===id), key:'saved'} : {obj:D.accounts.find(a=>a.id===id), key:'balance'}; }
+function adj(id, delta){ const h=holder(id); if(h.obj) h.obj[h.key]=(+h.obj[h.key]||0)+delta; }
 const monthExp = () => { const k=ymd(S.month).slice(0,7); return D.expenses.filter(e => (e.date||'').startsWith(k)); };
-const acctName = id => (D.accounts.find(a=>a.id===id)||{}).name || 'Account';
+const acctName = id => { const h=holder(id); return h.obj ? (isFundId(id)?'Fund: ':'')+h.obj.name : 'Account'; };
 function payoffMonths(P0, emi, ratePct){
   const r = ratePct/1200; if(!P0 || !emi) return null;
   if(!r) return Math.ceil(P0/emi);
@@ -227,17 +248,24 @@ function txRow(e){
     title = e.note || e.category || '—';
     sub = `${e.note?esc(e.category||'')+' · ':''}${e.account?esc(acctName(e.account)):'<span class="req">Account nahi</span>'}`;
     amt = `<span class="num ${isIn(e)?'plus':'minus'}">${isIn(e)?'+':'−'}${plain(e.amount)}</span>`;
-    return `<div class="item"><div class="grow"><div>${esc(title)}</div><div class="sub">${sub}</div></div>${amt}<button class="x" data-delexp="${esc(e.id)}" aria-label="Delete">×</button></div>`;
+    return `<div class="item"><div class="grow" data-edit="${esc(e.id)}"><div>${esc(title)}</div><div class="sub">${sub}</div></div>${amt}<button class="x" data-delexp="${esc(e.id)}" aria-label="Delete">×</button></div>`;
   }
-  return `<div class="item"><div class="grow"><div>${esc(title)}</div><div class="sub">${esc(sub)}</div></div>${amt}<button class="x" data-delexp="${esc(e.id)}" aria-label="Delete">×</button></div>`;
+  return `<div class="item"><div class="grow" data-edit="${esc(e.id)}"><div>${esc(title)}</div><div class="sub">${esc(sub)}</div></div>${amt}<button class="x" data-delexp="${esc(e.id)}" aria-label="Delete">×</button></div>`;
 }
 const sortTx = list => [...list].sort((a,b)=>(b.date||'').localeCompare(a.date||'') || (b.ts||0)-(a.ts||0));
 
 function home(){
-  const {ex, spent, income, total} = monthStats();
+  const {ex, spent, income, total, byCat} = monthStats();
   const pct = total ? Math.min(100, spent/total*100) : 0;
   const cash = D.accounts.reduce((a,x)=>a+(+x.balance||0),0);
   const recent = sortTx(ex).slice(0,5);
+  const fundTotal = D.funds.reduce((a,f)=>a+(+f.saved||0),0);
+  const now = new Date(); let daily='';
+  if(ymKey(now)===ymKey(S.month) && total){
+    const left = cats().reduce((a,c)=>a+Math.max(0,(+c.amount||0)-(byCat[c.name]||0)),0);
+    const daysLeft = new Date(now.getFullYear(), now.getMonth()+1, 0).getDate() - now.getDate() + 1;
+    daily = `<div class="row"><span>Roz ~${fmt(left/daysLeft)} tak</span><span>${daysLeft} din baqi</span></div>`;
+  }
   return `
   ${!C.url?`<section class="card"><h2>Sync set nahi hua</h2><p class="note" style="margin:0">Data sirf is phone par hai. Upar ⚙ dabakar Google Sheet connect karein.</p></section>`:''}
   <section class="hero">
@@ -245,14 +273,18 @@ function home(){
     <div class="big num">${fmt(spent)}</div>
     <div class="meter"><i style="width:${pct}%"></i></div>
     <div class="row"><span>Budget ${fmt(total)}</span><span>Baqi ${fmt(total-spent)}</span></div>
+    ${daily}
     ${income?`<div class="row"><span>Income</span><span>+${fmt(income)}</span></div>`:''}
   </section>
 
   <div class="sechead"><h2>Accounts</h2><button class="link" data-toggle="editAcc">${S.editAcc?'Done':'Edit'}</button></div>
   ${S.editAcc ? accountsEdit() : `<section class="acards" style="margin-top:0">
     ${D.accounts.map(a=>`<div class="card acard"><div class="lbl">${esc(a.name)}</div><div class="v num">${fmt(a.balance)}</div></div>`).join('')}
-    <div class="card acard total"><div class="lbl">Total</div><div class="v num">${fmt(cash)}</div></div>
+    <div class="card acard total"><div class="lbl">Total${fundTotal?' (funds alag: '+fmt(fundTotal)+')':''}</div><div class="v num">${fmt(cash)}</div></div>
   </section>`}
+
+  <div class="sechead"><h2>Funds</h2><button class="link" data-toggle="editFund">${S.editFund?'Done':'Edit'}</button></div>
+  ${fundCards()}
 
   <div class="sechead"><h2>Loans</h2><button class="link" data-toggle="editLoan">${S.editLoan?'Done':'Edit'}</button></div>
   ${loanCards()}
@@ -292,6 +324,35 @@ function loanCards(){
       ${eta?`<div class="note" style="margin:0">${esc(eta)}</div>`:''}</section>`;
   }).join('');
 }
+function monthsUntil(by){
+  if(!by) return null; const [y,m]=by.split('-').map(Number); const n=new Date();
+  return (y-n.getFullYear())*12 + (m-1-n.getMonth()) + 1;
+}
+function fundCards(){
+  if(S.editFund) return `<section class="card" style="margin-top:0">
+    ${D.funds.map(f=>`<div class="fedit">
+      <div class="full"><input id="fn_${esc(f.id)}" data-fname="${esc(f.id)}" value="${esc(f.name)}"><button class="x" data-fdel="${esc(f.id)}" aria-label="Delete">×</button></div>
+      <label>Target<input class="num" id="ft_${esc(f.id)}" data-ftarget="${esc(f.id)}" inputmode="numeric" value="${+f.target||0}"></label>
+      <label>Kab tak<input type="month" id="fb_${esc(f.id)}" data-fby="${esc(f.id)}" value="${esc(f.by||'')}"></label>
+      <label>Jama<input class="num" id="fs_${esc(f.id)}" data-fsaved="${esc(f.id)}" inputmode="numeric" value="${+f.saved||0}"></label>
+    </div>`).join('') || '<div class="empty">Abhi koi fund nahi.</div>'}
+    <div class="row2"><input id="newFund" placeholder="Naya fund, jaise Eid"><button class="btn" data-addfund>Add</button></div>
+    <p class="note">Paisa fund mein daalne ke liye + mein Transfer karein: account se fund mein.</p>
+  </section>`;
+  if(!D.funds.length) return '<section class="card" style="margin-top:0"><div class="empty">Koi fund nahi. Edit dabakar Eid ya Tour jaisa fund banayein.</div></section>';
+  return D.funds.map((f,i)=>{
+    const t=+f.target||0, sv=+f.saved||0, p=t? Math.min(100,sv/t*100) : 0, m=monthsUntil(f.by);
+    let hint='';
+    if(t && sv>=t) hint='Target poora';
+    else if(t && m && m>0) hint=`Har mahine ~${fmt((t-sv)/m)} · ${new Date(f.by+'-01T00:00').toLocaleDateString('en-US',{month:'short',year:'numeric'})} tak`;
+    else if(t && m!==null && m<=0) hint='Date guzar gayi';
+    return `<section class="card fcard" style="margin-top:${i?10:0}px">
+      <div class="top"><strong>${esc(f.name)}</strong><span class="num">${plain(sv)}${t?' / '+plain(t):''}</span></div>
+      ${t?`<div class="bar"><i style="width:${p}%"></i></div>`:''}
+      ${hint?`<div class="note" style="margin:0">${esc(hint)}</div>`:''}
+    </section>`;
+  }).join('');
+}
 function pendingList(){
   const items=[...D.pending].sort((a,b)=>(a.done?1:0)-(b.done?1:0)||(a.ts||0)-(b.ts||0));
   if(!items.length) return '<div class="empty">Koi pending kaam nahi.</div>';
@@ -300,13 +361,15 @@ function pendingList(){
 function budgetView(){
   const {spent, total, byCat} = monthStats();
   const sal = +D.budget.salary||0;
+  const mName = S.month.toLocaleDateString('en-US',{month:'long',year:'numeric'});
   if(S.editBudget) return `
-  <div class="sechead" style="margin-top:6px"><h2>Budget edit</h2><button class="link" data-toggle="editBudget">Done</button></div>
+  <div class="sechead" style="margin-top:6px"><h2>${esc(mName)} ka budget</h2><button class="link" data-toggle="editBudget">Done</button></div>
   <section class="card" style="margin-top:0"><label>Monthly salary<input class="num" id="salary" inputmode="numeric" value="${sal||''}"></label></section>
   <section class="card">
     ${cats().map((c,i)=>`<div class="edit"><input id="cn${i}" data-cname="${i}" value="${esc(c.name)}"><input class="n" id="ca${i}" data-camt="${i}" inputmode="numeric" value="${+c.amount||0}"><button class="x" data-cdel="${i}" aria-label="Remove">×</button></div>`).join('')}
     <div class="row2"><input id="newCat" placeholder="Nayi category"><button class="btn" data-addcat>Add</button></div>
     <p class="note">Total ${fmt(total)} · Salary − budget ${fmt(sal-total)}</p>
+    <p class="note">Yeh sirf ${esc(mName)} ke liye hai. Agle mahine yehi budget chalega jab tak aap use alag se na badlein.</p>
   </section>`;
   const rows = cats().map(c=>{
     const s=byCat[c.name]||0, b=+c.amount||0, p=b? s/b*100 : (s?100:0), left=b-s;
@@ -321,7 +384,7 @@ function budgetView(){
     <div class="card tile"><div class="lbl">Kharcha / Budget</div><div class="v num">${plain(spent)} / ${plain(total)}</div></div>
     <div class="card tile"><div class="lbl">Baqi</div><div class="v num ${total-spent<0?'minus':'plus'}">${fmt(total-spent)}</div></div>
   </section>
-  <div class="sechead"><h2>Categories</h2><button class="link" data-toggle="editBudget">Edit budget</button></div>
+  <div class="sechead"><h2>${esc(S.month.toLocaleDateString('en-US',{month:'long'}))} categories</h2><button class="link" data-toggle="editBudget">Edit budget</button></div>
   <section class="card" style="margin-top:0">${rows||'<div class="empty">Edit budget dabakar categories add karein.</div>'}${extraRows}</section>`;
 }
 function txView(){
@@ -354,50 +417,54 @@ function settingsView(){
 
 /* ---------- add sheet ---------- */
 function acctOptions(sel, ph){
-  return `<option value="" disabled ${sel?'':'selected'}>${ph}</option>`+D.accounts.map(a=>`<option value="${esc(a.id)}" ${a.id===sel?'selected':''}>${esc(a.name)}</option>`).join('');
+  const opt = (v,n) => `<option value="${esc(v)}" ${v===sel?'selected':''}>${esc(n)}</option>`;
+  return `<option value="" disabled ${sel?'':'selected'}>${ph}</option>`
+    + D.accounts.map(a=>opt(a.id,a.name)).join('')
+    + (D.funds.length? `<optgroup label="Funds">${D.funds.map(f=>opt('fund:'+f.id,f.name)).join('')}</optgroup>` : '');
 }
-function openSheet(){
-  const last = D.accounts.some(a=>a.id===C.lastAcc) ? C.lastAcc : '';
+function openSheet(keep){
+  const ed = S.editing ? D.expenses.find(x=>x.id===S.editing) : null;
+  const pre = keep || (ed && ed.type===S.type ? ed : null) || {};
+  const last = pre.account || (D.accounts.some(a=>a.id===C.lastAcc) ? C.lastAcc : '');
   const t = S.type;
   const catOpts = t==='in'
     ? ['Salary','Bonus','Wapsi / Refund','Other income']
-    : cats().map(x=>x.name);
+    : catsFor(ymKey(new Date())).map(x=>x.name);
+  if(pre.category && t!=='transfer' && !catOpts.includes(pre.category)) catOpts.push(pre.category);
   const fields = t==='transfer' ? `
     <div class="grid2">
       <label>Kahan se<select id="fAcc">${acctOptions(last,'Account chunein')}</select></label>
-      <label>Kahan<select id="fTo">${acctOptions('','Account chunein')}</select></label>
+      <label>Kahan<select id="fTo">${acctOptions(pre.toAccount||'','Account chunein')}</select></label>
     </div>` : `
     <div class="grid2">
-      <label>Category<select id="fCat"><option value="" disabled selected>Category chunein</option>${catOpts.map(x=>`<option>${esc(x)}</option>`).join('')}</select></label>
+      <label>Category<select id="fCat"><option value="" disabled ${pre.category?'':'selected'}>Category chunein</option>${catOpts.map(x=>`<option ${x===pre.category?'selected':''}>${esc(x)}</option>`).join('')}</select></label>
       <label>Account<select id="fAcc">${acctOptions(last,'Account chunein')}</select></label>
     </div>`;
   $('#sheetHost').innerHTML = `<div class="scrim" id="scrim"><form class="sheet" id="addForm" autocomplete="off">
     <div class="seg three"><button type="button" data-type="out" aria-pressed="${t==='out'}">Kharcha</button><button type="button" data-type="in" aria-pressed="${t==='in'}">Income</button><button type="button" data-type="transfer" aria-pressed="${t==='transfer'}">Transfer</button></div>
-    <input class="amtin" id="fAmt" inputmode="numeric" placeholder="0">
+    ${ed?'<div style="display:flex;justify-content:space-between;align-items:center"><strong>Entry edit</strong><button type="button" class="del" id="sheetDel">Delete</button></div>':''}
+    <input class="amtin" id="fAmt" inputmode="numeric" placeholder="0" value="${pre.amount||''}">
     ${fields}
     <div class="grid2">
-      <label>Date<input type="date" id="fDate" value="${ymd(new Date())}"></label>
-      <label>Note<input id="fNote" placeholder="Kis cheez ka?"></label>
+      <label>Date<input type="date" id="fDate" value="${esc(pre.date||ymd(new Date()))}"></label>
+      <label>Note<input id="fNote" placeholder="Kis cheez ka?" value="${esc(pre.note||'')}"></label>
     </div>
     <div class="row2" style="margin-top:0"><button type="button" class="btn ghost" id="cancel" style="flex:1">Cancel</button><button class="btn" style="flex:2">Save</button></div>
   </form></div>`;
-  setTimeout(()=>$('#fAmt').focus(),50);
+  if(!ed) setTimeout(()=>$('#fAmt').focus(),50);
 }
-const closeSheet = () => $('#sheetHost').innerHTML='';
+const closeSheet = () => { $('#sheetHost').innerHTML=''; S.editing=null; };
 function applyBalance(e, sign){
   const amt = (+e.amount||0)*sign;
-  const from = D.accounts.find(x=>x.id===e.account);
-  if(isTr(e)){
-    const to = D.accounts.find(x=>x.id===e.toAccount);
-    if(from) from.balance=(+from.balance||0)-amt;
-    if(to) to.balance=(+to.balance||0)+amt;
-  } else if(from){ from.balance=(+from.balance||0)+(isIn(e)?amt:-amt); }
+  if(isTr(e)){ adj(e.account,-amt); adj(e.toAccount,amt); }
+  else adj(e.account, isIn(e)?amt:-amt);
 }
 function saveEntry(){
   const amount = num($('#fAmt').value);
   if(amount<=0){ toast('Amount likhein'); return; }
   const acc = $('#fAcc').value;
-  const base = { id:uid(), amount, type:S.type, account:acc, date:$('#fDate').value||ymd(new Date()), note:$('#fNote').value.trim(), ts:Date.now() };
+  const old = S.editing ? D.expenses.find(x=>x.id===S.editing) : null;
+  const base = { id:old?old.id:uid(), amount, type:S.type, account:acc, date:$('#fDate').value||ymd(new Date()), note:$('#fNote').value.trim(), ts:old?old.ts:Date.now() };
   let e;
   if(S.type==='transfer'){
     const to = $('#fTo').value;
@@ -408,11 +475,15 @@ function saveEntry(){
     const cat = $('#fCat').value;
     if(!cat){ toast('Category chunein'); return; }
     if(!acc){ toast('Account chunein'); return; }
+    if(S.type==='out' && cat==='Other Expenses' && !base.note){ toast('Other Expenses mein note likhna zaroori hai'); $('#fNote').focus(); return; }
     e = {...base, category:cat};
   }
-  D.expenses.push(e); applyBalance(e, 1);
-  C.lastAcc = acc;
-  closeSheet(); change(); toast('Save ho gaya');
+  if(old){ applyBalance(old,-1); D.expenses = D.expenses.map(x=>x.id===old.id? e : x); }
+  else D.expenses.push(e);
+  applyBalance(e, 1);
+  if(!isFundId(acc)) C.lastAcc = acc;
+  const wasEdit = !!old;
+  closeSheet(); change(); toast(wasEdit?'Entry update ho gayi':'Save ho gaya');
 }
 
 /* ---------- events ---------- */
@@ -420,14 +491,19 @@ document.querySelector('nav').addEventListener('click', e=>{ const b=e.target.cl
 $('#prevM').onclick=()=>{ S.month=new Date(S.month.getFullYear(),S.month.getMonth()-1,1); render(); };
 $('#nextM').onclick=()=>{ S.month=new Date(S.month.getFullYear(),S.month.getMonth()+1,1); render(); };
 $('#gear').onclick=()=>{ S.tab='settings'; render(); };
-$('#fab').onclick=()=>{ S.type='out'; openSheet(); };
+$('#fab').onclick=()=>{ S.editing=null; S.type='out'; openSheet(); };
 $('#sheetHost').addEventListener('click', e=>{
   if(e.target.id==='scrim' || e.target.id==='cancel') closeSheet();
-  const t=e.target.closest('[data-type]'); if(t){ const amt=$('#fAmt').value; S.type=t.dataset.type; openSheet(); $('#fAmt').value=amt; }
+  if(e.target.id==='sheetDel'){ const b=e.target; if(!b.dataset.armed){ b.dataset.armed='1'; b.textContent='Pakka delete?'; return; }
+    const x=D.expenses.find(y=>y.id===S.editing); if(x){ D.expenses=D.expenses.filter(y=>y.id!==x.id); applyBalance(x,-1); }
+    closeSheet(); change(); toast('Entry delete ho gayi'); return; }
+  const t=e.target.closest('[data-type]'); if(t){ const keep={amount:$('#fAmt').value, date:$('#fDate').value, note:$('#fNote').value}; S.type=t.dataset.type; openSheet(keep); }
 });
 $('#sheetHost').addEventListener('submit', e=>{ e.preventDefault(); saveEntry(); });
 
 $('#view').addEventListener('click', e=>{
+  const ed = e.target.closest('[data-edit]');
+  if(ed){ const x=D.expenses.find(y=>y.id===ed.dataset.edit); if(x){ S.editing=x.id; S.type=x.type||'out'; openSheet(); } return; }
   const d = e.target.closest('button'); if(!d) return; const ds = d.dataset;
   if(ds.tabGo){ S.tab=ds.tabGo; render(); scrollTo(0,0); return; }
   if(ds.toggle){ S[ds.toggle]=!S[ds.toggle]; render(); return; }
@@ -438,8 +514,10 @@ $('#view').addEventListener('click', e=>{
     change(); toast('Entry delete ho gayi'); return; }
   if('addpend' in ds){ const t=$('#newPend').value.trim(); if(t){ D.pending.push({id:uid(),text:t,done:false,ts:Date.now()}); change(); } return; }
   if(ds.delpend){ e.preventDefault(); D.pending=D.pending.filter(p=>p.id!==ds.delpend); change(); return; }
-  if('addcat' in ds){ const t=$('#newCat').value.trim(); if(t){ D.budget.categories.push({name:t,amount:0}); change(); } return; }
-  if(ds.cdel!==undefined){ D.budget.categories.splice(+ds.cdel,1); change(); return; }
+  if('addcat' in ds){ const t=$('#newCat').value.trim(); if(t){ editableCats().push({name:t,amount:0}); syncBaseCats(); change(); } return; }
+  if(ds.cdel!==undefined){ editableCats().splice(+ds.cdel,1); syncBaseCats(); change(); return; }
+  if('addfund' in ds){ const t=$('#newFund').value.trim(); if(t){ D.funds.push({id:uid(),name:t,target:0,saved:0,by:'',ts:Date.now()}); change(); } return; }
+  if(ds.fdel){ const f=D.funds.find(x=>x.id===ds.fdel); if(f && +f.saved){ toast('Pehle fund ka paisa account mein transfer karein'); return; } D.funds=D.funds.filter(x=>x.id!==ds.fdel); change(); return; }
   if('addacc' in ds){ const t=$('#newAcc').value.trim(); if(t){ D.accounts.push({id:uid(),name:t,balance:0,ts:Date.now()}); change(); } return; }
   if(ds.adel){ D.accounts=D.accounts.filter(a=>a.id!==ds.adel); change(); return; }
 });
@@ -455,8 +533,12 @@ $('#view').addEventListener('change', e=>{
   if(t.id==='cfgUrl'||t.id==='cfgTok') return;
   if(ds.pend){ const p=D.pending.find(x=>x.id===ds.pend); if(p) p.done=t.checked; }
   else if(t.id==='salary'){ D.budget.salary=num(t.value); }
-  else if(ds.cname!==undefined){ const c=cats()[+ds.cname]; if(c) c.name=t.value.trim()||c.name; }
-  else if(ds.camt!==undefined){ const c=cats()[+ds.camt]; if(c) c.amount=num(t.value); }
+  else if(ds.cname!==undefined){ const c=editableCats()[+ds.cname]; if(c) c.name=t.value.trim()||c.name; syncBaseCats(); }
+  else if(ds.camt!==undefined){ const c=editableCats()[+ds.camt]; if(c) c.amount=num(t.value); syncBaseCats(); }
+  else if(ds.fname){ const f=D.funds.find(x=>x.id===ds.fname); if(f) f.name=t.value.trim()||f.name; }
+  else if(ds.ftarget){ const f=D.funds.find(x=>x.id===ds.ftarget); if(f) f.target=num(t.value); }
+  else if(ds.fby){ const f=D.funds.find(x=>x.id===ds.fby); if(f) f.by=t.value; }
+  else if(ds.fsaved){ const f=D.funds.find(x=>x.id===ds.fsaved); if(f) f.saved=num(t.value); }
   else if(ds.aname){ const a=D.accounts.find(x=>x.id===ds.aname); if(a) a.name=t.value.trim()||a.name; }
   else if(ds.abal){ const a=D.accounts.find(x=>x.id===ds.abal); if(a) a.balance=num(t.value); }
   else if(ds.lout){ const l=D.loans.find(x=>x.id===ds.lout); if(l) l.outstanding=num(t.value); }
@@ -464,7 +546,7 @@ $('#view').addEventListener('change', e=>{
   else return;
   change();
 });
-$('#view').addEventListener('keydown', e=>{ if(e.key==='Enter' && ['newPend','newCat','newAcc'].includes(e.target.id)){ e.preventDefault(); e.target.nextElementSibling.click(); }});
+$('#view').addEventListener('keydown', e=>{ if(e.key==='Enter' && ['newPend','newCat','newAcc','newFund'].includes(e.target.id)){ e.preventDefault(); e.target.nextElementSibling.click(); }});
 
 /* ---------- start ---------- */
 if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(()=>{});

@@ -88,6 +88,29 @@ nav svg{width:20px;height:20px}
 .amtin{font-size:26px;font-family:var(--mono);text-align:right;padding:12px}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom) + 140px);background:var(--fg);color:var(--bg);padding:8px 14px;border-radius:10px;font-size:13px;z-index:30}
+
+.sechead{display:flex;justify-content:space-between;align-items:center;margin:20px 2px 8px}
+.sechead h2{margin:0}
+.link{background:none;border:0;color:var(--accent);font-weight:650;font-size:13px;padding:4px 2px}
+.acards{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.acard .lbl{font-size:12px;color:var(--muted)}
+.acard .v{font-size:18px;margin-top:2px}
+.acard.total{grid-column:1/-1;background:var(--surface2)}
+.lcard{display:grid;gap:6px}
+.lcard .top{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.lcard .nums{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.lcard .lbl{font-size:12px;color:var(--muted)}
+.bcat{padding:10px 0;border-top:1px solid var(--line);display:grid;gap:5px}
+.bcat:first-child{border-top:0}
+.bcat .r1{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+.bcat .name{font-weight:550}
+.bcat .left{font-size:13px}
+.bcat .sub{font-size:12px;color:var(--muted)}
+.dayh{font-size:12px;color:var(--muted);font-weight:650;padding:12px 0 2px;text-transform:uppercase;letter-spacing:.04em}
+.dayh:first-child{padding-top:0}
+.neutral{color:var(--muted)}
+.seg.three{grid-template-columns:repeat(3,1fr)}
+.req{color:var(--bad)}
 </style>
 </head>
 <body>
@@ -106,11 +129,10 @@ nav svg{width:20px;height:20px}
 
 <button class="fab" id="fab" aria-label="Entry add karein">+</button>
 
-<nav><div class="in">
+<nav><div class="in" style="grid-template-columns:repeat(3,1fr)">
   <button data-tab="home" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>Home</button>
   <button data-tab="budget"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Budget</button>
-  <button data-tab="accounts"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="6" width="20" height="13" rx="2"/><path d="M2 10h20M6 15h4"/></svg>Accounts</button>
-  <button data-tab="loans"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 21h18M5 21V10l7-5 7 5v11M9 21v-6h6v6"/></svg>Loans</button>
+  <button data-tab="tx"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Transactions</button>
 </div></nav>
 
 <div id="sheetHost"></div>
@@ -156,7 +178,7 @@ window.addEventListener('online', () => sync());
 document.addEventListener('visibilitychange', () => { if(document.visibilityState==='visible') sync(); });
 
 /* ---------- helpers ---------- */
-const S = { tab:'home', month:new Date(), type:'out' };
+const S = { tab:'home', month:new Date(), type:'out', editAcc:false, editLoan:false, editBudget:false };
 S.month = new Date(S.month.getFullYear(), S.month.getMonth(), 1);
 const $ = s => document.querySelector(s);
 const fmt = n => 'Rs ' + Math.round(Number(n)||0).toLocaleString('en-US');
@@ -176,32 +198,46 @@ function payoffMonths(P0, emi, ratePct){
 }
 
 /* ---------- views ---------- */
+const isOut = e => (e.type||'out')==='out';
+const isIn = e => e.type==='in';
+const isTr = e => e.type==='transfer';
 function render(){
   $('#mLabel').textContent = S.month.toLocaleDateString('en-US',{month:'short',year:'numeric'});
   document.querySelectorAll('nav button').forEach(b => b.setAttribute('aria-current', b.dataset.tab===S.tab ? 'page':'false'));
   const keep = document.activeElement && document.activeElement.id;
-  $('#view').innerHTML = ({home, budget:budgetView, accounts:accountsView, loans:loansView, settings:settingsView})[S.tab]();
+  $('#view').innerHTML = ({home, budget:budgetView, tx:txView, settings:settingsView})[S.tab]();
   if(keep && document.getElementById(keep)) document.getElementById(keep).focus();
   setDot();
 }
+function monthStats(){
+  const ex = monthExp();
+  const spent = ex.filter(isOut).reduce((a,e)=>a+(+e.amount||0),0);
+  const income = ex.filter(isIn).reduce((a,e)=>a+(+e.amount||0),0);
+  const total = cats().reduce((a,c)=>a+(+c.amount||0),0);
+  const byCat = {}; ex.filter(isOut).forEach(e=>byCat[e.category]=(byCat[e.category]||0)+(+e.amount||0));
+  return {ex, spent, income, total, byCat};
+}
+function txRow(e){
+  let title, sub, amt;
+  if(isTr(e)){
+    title = e.note || 'Transfer';
+    sub = `${acctName(e.account)} → ${acctName(e.toAccount)}`;
+    amt = `<span class="num neutral">⇄${plain(e.amount)}</span>`;
+  } else {
+    title = e.note || e.category || '—';
+    sub = `${e.note?esc(e.category||'')+' · ':''}${e.account?esc(acctName(e.account)):'<span class="req">Account nahi</span>'}`;
+    amt = `<span class="num ${isIn(e)?'plus':'minus'}">${isIn(e)?'+':'−'}${plain(e.amount)}</span>`;
+    return `<div class="item"><div class="grow"><div>${esc(title)}</div><div class="sub">${sub}</div></div>${amt}<button class="x" data-delexp="${esc(e.id)}" aria-label="Delete">×</button></div>`;
+  }
+  return `<div class="item"><div class="grow"><div>${esc(title)}</div><div class="sub">${esc(sub)}</div></div>${amt}<button class="x" data-delexp="${esc(e.id)}" aria-label="Delete">×</button></div>`;
+}
+const sortTx = list => [...list].sort((a,b)=>(b.date||'').localeCompare(a.date||'') || (b.ts||0)-(a.ts||0));
 
 function home(){
-  const ex = monthExp();
-  const spent = ex.filter(e=>e.type!=='in').reduce((a,e)=>a+(+e.amount||0),0);
-  const income = ex.filter(e=>e.type==='in').reduce((a,e)=>a+(+e.amount||0),0);
-  const total = cats().reduce((a,c)=>a+(+c.amount||0),0);
+  const {ex, spent, income, total} = monthStats();
   const pct = total ? Math.min(100, spent/total*100) : 0;
   const cash = D.accounts.reduce((a,x)=>a+(+x.balance||0),0);
-  const debt = D.loans.filter(l=>l.status!=='settled').reduce((a,l)=>a+(+l.outstanding||0),0);
-  const byCat = {}; ex.filter(e=>e.type!=='in').forEach(e=>byCat[e.category]=(byCat[e.category]||0)+(+e.amount||0));
-  const catRows = cats().map(c=>{
-    const s=byCat[c.name]||0, b=+c.amount||0, p=b? s/b*100 : (s?100:0);
-    return `<div class="cat"><span class="name">${esc(c.name)}</span><span class="amt num">${plain(s)} / ${plain(b)}</span>
-      <div class="bar"><i class="${p>100?'o':p>85?'w':''}" style="width:${Math.min(100,p)}%"></i></div></div>`;
-  }).join('');
-  const other = Object.keys(byCat).filter(k=>!cats().some(c=>c.name===k));
-  const otherRows = other.map(k=>`<div class="cat"><span class="name">${esc(k)}</span><span class="amt num">${plain(byCat[k])} / —</span></div>`).join('');
-  const recent = [...ex].sort((a,b)=>(b.date||'').localeCompare(a.date||'') || (b.ts||0)-(a.ts||0)).slice(0,15);
+  const recent = sortTx(ex).slice(0,5);
   return `
   ${!C.url?`<section class="card"><h2>Sync set nahi hua</h2><p class="note" style="margin:0">Data sirf is phone par hai. Upar ⚙ dabakar Google Sheet connect karein.</p></section>`:''}
   <section class="hero">
@@ -209,19 +245,52 @@ function home(){
     <div class="big num">${fmt(spent)}</div>
     <div class="meter"><i style="width:${pct}%"></i></div>
     <div class="row"><span>Budget ${fmt(total)}</span><span>Baqi ${fmt(total-spent)}</span></div>
+    ${income?`<div class="row"><span>Income</span><span>+${fmt(income)}</span></div>`:''}
   </section>
-  <section class="tiles">
-    <div class="card tile"><div class="lbl">Accounts mein</div><div class="v num">${fmt(cash)}</div></div>
-    <div class="card tile"><div class="lbl">Loan baqi</div><div class="v num">${fmt(debt)}</div></div>
-  </section>
-  ${income?`<section class="card tile"><div class="lbl">Is mahine income</div><div class="v num plus">${fmt(income)}</div></section>`:''}
-  <section class="card"><h2>Category wise</h2>${catRows||'<div class="empty">Budget tab mein categories add karein.</div>'}${otherRows}</section>
-  <section class="card"><h2>Recent</h2><div class="list">${recent.length? recent.map(e=>`
-    <div class="item"><div class="grow"><div>${esc(e.note||e.category)}</div><div class="sub">${esc(e.date)} · ${esc(e.category||'')}${e.account?' · '+esc(acctName(e.account)):''}</div></div>
-    <span class="num ${e.type==='in'?'plus':'minus'}">${e.type==='in'?'+':'−'}${plain(e.amount)}</span>
-    <button class="x" data-delexp="${esc(e.id)}" aria-label="Delete">×</button></div>`).join('') : '<div class="empty">Is mahine koi entry nahi. Neeche + dabayein.</div>'}</div></section>
-  <section class="card"><h2>Pending kaam</h2>${pendingList()}
+
+  <div class="sechead"><h2>Accounts</h2><button class="link" data-toggle="editAcc">${S.editAcc?'Done':'Edit'}</button></div>
+  ${S.editAcc ? accountsEdit() : `<section class="acards" style="margin-top:0">
+    ${D.accounts.map(a=>`<div class="card acard"><div class="lbl">${esc(a.name)}</div><div class="v num">${fmt(a.balance)}</div></div>`).join('')}
+    <div class="card acard total"><div class="lbl">Total</div><div class="v num">${fmt(cash)}</div></div>
+  </section>`}
+
+  <div class="sechead"><h2>Loans</h2><button class="link" data-toggle="editLoan">${S.editLoan?'Done':'Edit'}</button></div>
+  ${loanCards()}
+
+  <div class="sechead"><h2>Recent</h2><button class="link" data-tab-go="tx">Sab dekhein</button></div>
+  <section class="card" style="margin-top:0"><div class="list">${recent.length? recent.map(txRow).join('') : '<div class="empty">Is mahine koi entry nahi. Neeche + dabayein.</div>'}</div></section>
+
+  <div class="sechead"><h2>Pending kaam</h2></div>
+  <section class="card" style="margin-top:0">${pendingList()}
     <div class="row2"><input id="newPend" placeholder="Naya kaam likhein"><button class="btn" data-addpend>Add</button></div></section>`;
+}
+function accountsEdit(){
+  return `<section class="card" style="margin-top:0">
+    ${D.accounts.map(a=>`<div class="edit"><input id="an_${esc(a.id)}" data-aname="${esc(a.id)}" value="${esc(a.name)}"><input class="n" id="ab_${esc(a.id)}" data-abal="${esc(a.id)}" inputmode="numeric" value="${+a.balance||0}"><button class="x" data-adel="${esc(a.id)}" aria-label="Delete">×</button></div>`).join('') || '<div class="empty">Abhi koi account nahi.</div>'}
+    <div class="row2"><input id="newAcc" placeholder="Naya account"><button class="btn" data-addacc>Add</button></div>
+    <p class="note">Balance sirf tab badlein jab bank se match na kar raha ho. Paisa ek account se doosre mein bhejne ke liye + mein Transfer use karein.</p>
+  </section>`;
+}
+function loanCards(){
+  const list = [...D.loans].sort((a,b)=>(a.status==='settled')-(b.status==='settled'));
+  if(!list.length) return '<section class="card" style="margin-top:0"><div class="empty">Koi loan nahi.</div></section>';
+  return list.map((l,i)=>{
+    const settled = l.status==='settled';
+    const m = payoffMonths(+l.outstanding, +l.emi, +l.rate);
+    let eta=''; if(!settled && m && isFinite(m)){ const d=new Date(); d.setMonth(d.getMonth()+m); eta=`Sirf EMI se ≈ ${d.toLocaleDateString('en-US',{month:'short',year:'numeric'})}`; }
+    const mt = i===0 ? 'margin-top:0' : 'margin-top:10px';
+    if(settled) return `<section class="card lcard" style="${mt}"><div class="top"><strong>${esc(l.name)}</strong><span class="pill done">Settled</span></div></section>`;
+    if(S.editLoan) return `<section class="card lcard" style="${mt}">
+      <div class="top"><strong>${esc(l.name)}</strong><span class="pill">Chal raha</span></div>
+      <div class="nums"><label>Baqi<input class="num" id="lo_${esc(l.id)}" data-lout="${esc(l.id)}" inputmode="numeric" value="${+l.outstanding||0}"></label>
+      <label>EMI / mahina<input class="num" id="le_${esc(l.id)}" data-lemi="${esc(l.id)}" inputmode="numeric" value="${+l.emi||0}"></label></div>
+      ${l.note?`<p class="note" style="margin:0">${esc(l.note)}</p>`:''}</section>`;
+    return `<section class="card lcard" style="${mt}">
+      <div class="top"><strong>${esc(l.name)}</strong><span class="pill">${l.rate?esc(l.rate)+'%':'Bina sood'}</span></div>
+      <div class="nums"><div><div class="lbl">Baqi</div><div class="num">${fmt(l.outstanding)}</div></div>
+      <div><div class="lbl">EMI</div><div class="num">${+l.emi?fmt(l.emi):'—'}</div></div></div>
+      ${eta?`<div class="note" style="margin:0">${esc(eta)}</div>`:''}</section>`;
+  }).join('');
 }
 function pendingList(){
   const items=[...D.pending].sort((a,b)=>(a.done?1:0)-(b.done?1:0)||(a.ts||0)-(b.ts||0));
@@ -229,46 +298,46 @@ function pendingList(){
   return items.map(p=>`<label class="chk ${p.done?'done':''}"><input type="checkbox" data-pend="${esc(p.id)}" ${p.done?'checked':''}><span style="flex:1">${esc(p.text)}</span><button class="x" data-delpend="${esc(p.id)}" aria-label="Delete">×</button></label>`).join('');
 }
 function budgetView(){
-  const total = cats().reduce((a,c)=>a+(+c.amount||0),0);
+  const {spent, total, byCat} = monthStats();
   const sal = +D.budget.salary||0;
-  return `
-  <section class="tiles">
-    <div class="card tile"><div class="lbl">Total budget</div><div class="v num">${fmt(total)}</div></div>
-    <div class="card tile"><div class="lbl">Salary − budget</div><div class="v num ${sal-total<0?'minus':'plus'}">${fmt(sal-total)}</div></div>
-  </section>
-  <section class="card"><h2>Salary</h2><input class="num" id="salary" inputmode="numeric" value="${sal||''}" placeholder="Monthly salary"></section>
-  <section class="card"><h2>Monthly categories</h2>
+  if(S.editBudget) return `
+  <div class="sechead" style="margin-top:6px"><h2>Budget edit</h2><button class="link" data-toggle="editBudget">Done</button></div>
+  <section class="card" style="margin-top:0"><label>Monthly salary<input class="num" id="salary" inputmode="numeric" value="${sal||''}"></label></section>
+  <section class="card">
     ${cats().map((c,i)=>`<div class="edit"><input id="cn${i}" data-cname="${i}" value="${esc(c.name)}"><input class="n" id="ca${i}" data-camt="${i}" inputmode="numeric" value="${+c.amount||0}"><button class="x" data-cdel="${i}" aria-label="Remove">×</button></div>`).join('')}
     <div class="row2"><input id="newCat" placeholder="Nayi category"><button class="btn" data-addcat>Add</button></div>
-    <p class="note">Amount badal kar bahar tap karein, save ho jayega.</p>
+    <p class="note">Total ${fmt(total)} · Salary − budget ${fmt(sal-total)}</p>
   </section>`;
-}
-function accountsView(){
-  const cash = D.accounts.reduce((a,x)=>a+(+x.balance||0),0);
+  const rows = cats().map(c=>{
+    const s=byCat[c.name]||0, b=+c.amount||0, p=b? s/b*100 : (s?100:0), left=b-s;
+    return `<div class="bcat"><div class="r1"><span class="name">${esc(c.name)}</span><span class="left num ${left<0?'minus':''}">${left<0?'Zyada '+plain(-left):'Baqi '+plain(left)}</span></div>
+      <div class="bar"><i class="${p>100?'o':p>85?'w':''}" style="width:${Math.min(100,p)}%"></i></div>
+      <div class="sub num">${plain(s)} / ${plain(b)}</div></div>`;
+  }).join('');
+  const extra = Object.keys(byCat).filter(k=>!cats().some(c=>c.name===k));
+  const extraRows = extra.map(k=>`<div class="bcat"><div class="r1"><span class="name">${esc(k)}</span><span class="left num minus">Bina budget ${plain(byCat[k])}</span></div></div>`).join('');
   return `
-  <section class="hero"><div class="lbl">Total balance</div><div class="big num" style="margin-bottom:0">${fmt(cash)}</div></section>
-  <section class="card"><h2>Accounts</h2>
-    ${D.accounts.length? D.accounts.map(a=>`<div class="edit"><input id="an_${esc(a.id)}" data-aname="${esc(a.id)}" value="${esc(a.name)}"><input class="n" id="ab_${esc(a.id)}" data-abal="${esc(a.id)}" inputmode="numeric" value="${+a.balance||0}"><button class="x" data-adel="${esc(a.id)}" aria-label="Delete">×</button></div>`).join('') : '<div class="empty">Abhi koi account nahi.</div>'}
-    <div class="row2"><input id="newAcc" placeholder="Account ka naam"><button class="btn" data-addacc>Add</button></div>
-    <p class="note">Entry mein account chunein to balance khud update hoga.</p>
-  </section>`;
+  <section class="tiles" style="margin-top:6px">
+    <div class="card tile"><div class="lbl">Kharcha / Budget</div><div class="v num">${plain(spent)} / ${plain(total)}</div></div>
+    <div class="card tile"><div class="lbl">Baqi</div><div class="v num ${total-spent<0?'minus':'plus'}">${fmt(total-spent)}</div></div>
+  </section>
+  <div class="sechead"><h2>Categories</h2><button class="link" data-toggle="editBudget">Edit budget</button></div>
+  <section class="card" style="margin-top:0">${rows||'<div class="empty">Edit budget dabakar categories add karein.</div>'}${extraRows}</section>`;
 }
-function loansView(){
-  return [...D.loans].sort((a,b)=>(a.status==='settled')-(b.status==='settled')).map(l=>{
-    const settled = l.status==='settled';
-    const m = payoffMonths(+l.outstanding, +l.emi, +l.rate);
-    let eta=''; if(!settled && m && isFinite(m)){ const d=new Date(); d.setMonth(d.getMonth()+m); eta=` · Sirf EMI se ~${m} mahine (≈ ${d.toLocaleDateString('en-US',{month:'short',year:'numeric'})})`; }
-    return `<section class="card loan">
-      <div class="top"><h2 style="margin:0">${esc(l.name)}</h2><span class="pill ${settled?'done':''}">${settled?'Settled':'Chal raha'}</span></div>
-      ${settled?`<p class="note">${esc(l.note||'')}</p>`:`
-      <div class="fields">
-        <label>Baqi<input class="num" id="lo_${esc(l.id)}" data-lout="${esc(l.id)}" inputmode="numeric" value="${+l.outstanding||0}"></label>
-        <label>EMI / mahina<input class="num" id="le_${esc(l.id)}" data-lemi="${esc(l.id)}" inputmode="numeric" value="${+l.emi||0}"></label>
-      </div>
-      <p class="note">Rate ${esc(l.rate)}%${esc(eta)}</p>
-      ${l.note?`<p class="note">${esc(l.note)}</p>`:''}`}
-    </section>`;
-  }).join('') || '<section class="card"><div class="empty">Koi loan nahi.</div></section>';
+function txView(){
+  const {ex, spent, income} = monthStats();
+  const list = sortTx(ex);
+  let html='', day='';
+  list.forEach(e=>{
+    if(e.date!==day){ day=e.date; const d=new Date(day+'T00:00'); html+=`<div class="dayh">${isNaN(d)?esc(day):d.toLocaleDateString('en-US',{weekday:'short',day:'numeric',month:'short'})}</div>`; }
+    html+=txRow(e);
+  });
+  return `
+  <section class="tiles" style="margin-top:6px">
+    <div class="card tile"><div class="lbl">Kharcha</div><div class="v num minus">${fmt(spent)}</div></div>
+    <div class="card tile"><div class="lbl">Income</div><div class="v num plus">${fmt(income)}</div></div>
+  </section>
+  <section class="card"><div class="list">${html||'<div class="empty">Is mahine koi transaction nahi.</div>'}</div></section>`;
 }
 function settingsView(){
   return `<section class="card"><h2>Google Sheet sync</h2>
@@ -284,29 +353,65 @@ function settingsView(){
 }
 
 /* ---------- add sheet ---------- */
+function acctOptions(sel, ph){
+  return `<option value="" disabled ${sel?'':'selected'}>${ph}</option>`+D.accounts.map(a=>`<option value="${esc(a.id)}" ${a.id===sel?'selected':''}>${esc(a.name)}</option>`).join('');
+}
 function openSheet(){
-  $('#sheetHost').innerHTML = `<div class="scrim" id="scrim"><form class="sheet" id="addForm" autocomplete="off">
-    <div class="seg"><button type="button" data-type="out" aria-pressed="${S.type==='out'}">Kharcha</button><button type="button" data-type="in" aria-pressed="${S.type==='in'}">Income</button></div>
-    <input class="amtin" id="fAmt" inputmode="numeric" placeholder="0">
+  const last = D.accounts.some(a=>a.id===C.lastAcc) ? C.lastAcc : '';
+  const t = S.type;
+  const catOpts = t==='in'
+    ? ['Salary','Bonus','Wapsi / Refund','Other income']
+    : cats().map(x=>x.name);
+  const fields = t==='transfer' ? `
     <div class="grid2">
-      <label>Category<select id="fCat">${S.type==='in'?'<option>Salary</option><option>Bonus</option><option>Other</option>':cats().map(x=>`<option>${esc(x.name)}</option>`).join('')+'<option>Other</option>'}</select></label>
-      <label>Account<select id="fAcc"><option value="">— koi nahi —</option>${D.accounts.map(a=>`<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('')}</select></label>
-    </div>
+      <label>Kahan se<select id="fAcc">${acctOptions(last,'Account chunein')}</select></label>
+      <label>Kahan<select id="fTo">${acctOptions('','Account chunein')}</select></label>
+    </div>` : `
+    <div class="grid2">
+      <label>Category<select id="fCat"><option value="" disabled selected>Category chunein</option>${catOpts.map(x=>`<option>${esc(x)}</option>`).join('')}</select></label>
+      <label>Account<select id="fAcc">${acctOptions(last,'Account chunein')}</select></label>
+    </div>`;
+  $('#sheetHost').innerHTML = `<div class="scrim" id="scrim"><form class="sheet" id="addForm" autocomplete="off">
+    <div class="seg three"><button type="button" data-type="out" aria-pressed="${t==='out'}">Kharcha</button><button type="button" data-type="in" aria-pressed="${t==='in'}">Income</button><button type="button" data-type="transfer" aria-pressed="${t==='transfer'}">Transfer</button></div>
+    <input class="amtin" id="fAmt" inputmode="numeric" placeholder="0">
+    ${fields}
     <div class="grid2">
       <label>Date<input type="date" id="fDate" value="${ymd(new Date())}"></label>
-      <label>Note<input id="fNote" placeholder="Optional"></label>
+      <label>Note<input id="fNote" placeholder="Kis cheez ka?"></label>
     </div>
     <div class="row2" style="margin-top:0"><button type="button" class="btn ghost" id="cancel" style="flex:1">Cancel</button><button class="btn" style="flex:2">Save</button></div>
   </form></div>`;
   setTimeout(()=>$('#fAmt').focus(),50);
 }
 const closeSheet = () => $('#sheetHost').innerHTML='';
+function applyBalance(e, sign){
+  const amt = (+e.amount||0)*sign;
+  const from = D.accounts.find(x=>x.id===e.account);
+  if(isTr(e)){
+    const to = D.accounts.find(x=>x.id===e.toAccount);
+    if(from) from.balance=(+from.balance||0)-amt;
+    if(to) to.balance=(+to.balance||0)+amt;
+  } else if(from){ from.balance=(+from.balance||0)+(isIn(e)?amt:-amt); }
+}
 function saveEntry(){
   const amount = num($('#fAmt').value);
   if(amount<=0){ toast('Amount likhein'); return; }
-  const e = { id:uid(), amount, type:S.type, category:$('#fCat').value, account:$('#fAcc').value||'', date:$('#fDate').value||ymd(new Date()), note:$('#fNote').value.trim(), ts:Date.now() };
-  D.expenses.push(e);
-  if(e.account){ const a=D.accounts.find(x=>x.id===e.account); if(a) a.balance=(+a.balance||0)+(e.type==='in'?amount:-amount); }
+  const acc = $('#fAcc').value;
+  const base = { id:uid(), amount, type:S.type, account:acc, date:$('#fDate').value||ymd(new Date()), note:$('#fNote').value.trim(), ts:Date.now() };
+  let e;
+  if(S.type==='transfer'){
+    const to = $('#fTo').value;
+    if(!acc || !to){ toast('Dono account chunein'); return; }
+    if(acc===to){ toast('Dono account alag hon'); return; }
+    e = {...base, category:'Transfer', toAccount:to};
+  } else {
+    const cat = $('#fCat').value;
+    if(!cat){ toast('Category chunein'); return; }
+    if(!acc){ toast('Account chunein'); return; }
+    e = {...base, category:cat};
+  }
+  D.expenses.push(e); applyBalance(e, 1);
+  C.lastAcc = acc;
   closeSheet(); change(); toast('Save ho gaya');
 }
 
@@ -315,19 +420,21 @@ document.querySelector('nav').addEventListener('click', e=>{ const b=e.target.cl
 $('#prevM').onclick=()=>{ S.month=new Date(S.month.getFullYear(),S.month.getMonth()-1,1); render(); };
 $('#nextM').onclick=()=>{ S.month=new Date(S.month.getFullYear(),S.month.getMonth()+1,1); render(); };
 $('#gear').onclick=()=>{ S.tab='settings'; render(); };
-$('#fab').onclick=openSheet;
+$('#fab').onclick=()=>{ S.type='out'; openSheet(); };
 $('#sheetHost').addEventListener('click', e=>{
   if(e.target.id==='scrim' || e.target.id==='cancel') closeSheet();
-  const t=e.target.closest('[data-type]'); if(t){ S.type=t.dataset.type; openSheet(); }
+  const t=e.target.closest('[data-type]'); if(t){ const amt=$('#fAmt').value; S.type=t.dataset.type; openSheet(); $('#fAmt').value=amt; }
 });
 $('#sheetHost').addEventListener('submit', e=>{ e.preventDefault(); saveEntry(); });
 
 $('#view').addEventListener('click', e=>{
   const d = e.target.closest('button'); if(!d) return; const ds = d.dataset;
-  if(ds.tabGo){ S.tab=ds.tabGo; render(); return; }
+  if(ds.tabGo){ S.tab=ds.tabGo; render(); scrollTo(0,0); return; }
+  if(ds.toggle){ S[ds.toggle]=!S[ds.toggle]; render(); return; }
   if('savecfg' in ds){ C.url=$('#cfgUrl').value.trim(); C.token=$('#cfgTok').value.trim(); C.err=false; persist(); render(); sync(true); return; }
-  if(ds.delexp){ const x=D.expenses.find(y=>y.id===ds.delexp); D.expenses=D.expenses.filter(y=>y.id!==ds.delexp);
-    if(x && x.account){ const a=D.accounts.find(y=>y.id===x.account); if(a) a.balance=(+a.balance||0)+(x.type==='in'?-x.amount:+x.amount); }
+  if(ds.delexp){ const x=D.expenses.find(y=>y.id===ds.delexp); if(!x) return;
+    if(!confirmDel(d)) return;
+    D.expenses=D.expenses.filter(y=>y.id!==ds.delexp); applyBalance(x, -1);
     change(); toast('Entry delete ho gayi'); return; }
   if('addpend' in ds){ const t=$('#newPend').value.trim(); if(t){ D.pending.push({id:uid(),text:t,done:false,ts:Date.now()}); change(); } return; }
   if(ds.delpend){ e.preventDefault(); D.pending=D.pending.filter(p=>p.id!==ds.delpend); change(); return; }
@@ -336,6 +443,13 @@ $('#view').addEventListener('click', e=>{
   if('addacc' in ds){ const t=$('#newAcc').value.trim(); if(t){ D.accounts.push({id:uid(),name:t,balance:0,ts:Date.now()}); change(); } return; }
   if(ds.adel){ D.accounts=D.accounts.filter(a=>a.id!==ds.adel); change(); return; }
 });
+/* delete needs a second tap within 3s, so one stray tap doesn't remove an entry */
+function confirmDel(btn){
+  if(btn.dataset.armed){ return true; }
+  btn.dataset.armed='1'; btn.textContent='Delete?'; btn.style.color='var(--bad)'; btn.style.fontSize='13px';
+  setTimeout(()=>{ if(btn.isConnected){ delete btn.dataset.armed; btn.textContent='×'; btn.style.color=''; btn.style.fontSize=''; } },3000);
+  return false;
+}
 $('#view').addEventListener('change', e=>{
   const t=e.target, ds=t.dataset;
   if(t.id==='cfgUrl'||t.id==='cfgTok') return;

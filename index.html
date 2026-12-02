@@ -359,16 +359,15 @@ function pendingList(){
   return items.map(p=>`<label class="chk ${p.done?'done':''}"><input type="checkbox" data-pend="${esc(p.id)}" ${p.done?'checked':''}><span style="flex:1">${esc(p.text)}</span><button class="x" data-delpend="${esc(p.id)}" aria-label="Delete">×</button></label>`).join('');
 }
 function budgetView(){
-  const {spent, total, byCat} = monthStats();
-  const sal = +D.budget.salary||0;
+  const {ex, spent, total, byCat} = monthStats();
+  const sal = ex.filter(e=>isIn(e) && e.category==='Salary').reduce((a,e)=>a+(+e.amount||0),0);
   const mName = S.month.toLocaleDateString('en-US',{month:'long',year:'numeric'});
   if(S.editBudget) return `
   <div class="sechead" style="margin-top:6px"><h2>${esc(mName)} ka budget</h2><button class="link" data-toggle="editBudget">Done</button></div>
-  <section class="card" style="margin-top:0"><label>Monthly salary<input class="num" id="salary" inputmode="numeric" value="${sal||''}"></label></section>
-  <section class="card">
+  <section class="card" style="margin-top:0">
     ${cats().map((c,i)=>`<div class="edit"><input id="cn${i}" data-cname="${i}" value="${esc(c.name)}"><input class="n" id="ca${i}" data-camt="${i}" inputmode="numeric" value="${+c.amount||0}"><button class="x" data-cdel="${i}" aria-label="Remove">×</button></div>`).join('')}
     <div class="row2"><input id="newCat" placeholder="Nayi category"><button class="btn" data-addcat>Add</button></div>
-    <p class="note">Total ${fmt(total)} · Salary − budget ${fmt(sal-total)}</p>
+    <p class="note">Total ${fmt(total)}${sal?' · Salary − budget '+fmt(sal-total):''}</p>
     <p class="note">Yeh sirf ${esc(mName)} ke liye hai. Agle mahine yehi budget chalega jab tak aap use alag se na badlein.</p>
   </section>`;
   const rows = cats().map(c=>{
@@ -384,6 +383,11 @@ function budgetView(){
     <div class="card tile"><div class="lbl">Kharcha / Budget</div><div class="v num">${plain(spent)} / ${plain(total)}</div></div>
     <div class="card tile"><div class="lbl">Baqi</div><div class="v num ${total-spent<0?'minus':'plus'}">${fmt(total-spent)}</div></div>
   </section>
+  <section class="tiles">
+    <div class="card tile"><div class="lbl">Is mahine salary</div><div class="v num">${sal?fmt(sal):'—'}</div></div>
+    <div class="card tile"><div class="lbl">Salary − budget</div><div class="v num ${sal-total<0?'minus':'plus'}">${sal?fmt(sal-total):'—'}</div></div>
+  </section>
+  ${sal?'':'<p class="note">Salary income mein "Salary" category ke saath daalein, phir yahan bachat ka hisaab aa jayega.</p>'}
   <div class="sechead"><h2>${esc(S.month.toLocaleDateString('en-US',{month:'long'}))} categories</h2><button class="link" data-toggle="editBudget">Edit budget</button></div>
   <section class="card" style="margin-top:0">${rows||'<div class="empty">Edit budget dabakar categories add karein.</div>'}${extraRows}</section>`;
 }

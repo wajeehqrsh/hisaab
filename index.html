@@ -180,7 +180,7 @@ async function sync(manual){
     else if(C.dirty || !rs || rs.updatedAt < D.updatedAt){ await call({action:'push', state:D}); }
     C.dirty = false; C.err = false; C.lastSync = Date.now(); persist(); render();
     if(manual) toast('Sync ho gaya');
-  }catch(e){ C.err = true; persist(); if(manual) toast('Sync nahi hua: ' + e.message); }
+  }catch(e){ C.err = true; C.lastErr = new Date().toLocaleString('en-US',{dateStyle:'medium',timeStyle:'short'})+' · '+(e && e.message || e); persist(); if(manual) toast('Sync nahi hua: ' + e.message); }
   syncing = false; setDot();
 }
 window.addEventListener('online', () => sync());
@@ -415,6 +415,12 @@ function settingsView(){
     </div>
     <p class="note">Status: ${!C.url?'Set nahi':C.err?'Error, dobara try karein':C.dirty?'Sync baqi':'Synced'}${C.lastSync?' · Last: '+new Date(C.lastSync).toLocaleString('en-US',{dateStyle:'medium',timeStyle:'short'}):''}</p>
     <p class="note">Data hamesha pehle phone par save hota hai. Net aate hi khud Sheet mein chala jata hai.</p>
+    ${C.lastErr?`<p class="note">Aakhri error: ${esc(C.lastErr)}</p>`:''}
+  </section>
+  <section class="card"><h2>Backup</h2>
+    <p class="note" style="margin-top:0">Entries: ${D.expenses.length} · Data size: ${Math.round(JSON.stringify(D).length/1024)} KB</p>
+    <div class="row2"><button class="btn" data-backup style="flex:1">Backup file banayein</button></div>
+    <p class="note">Phone ka poora data ek file mein save hoga. Sync na ho raha ho to yeh file Claude ko bhej dein.</p>
   </section>
   <section class="row2"><button class="btn ghost" style="flex:1" data-tab-go="home">Wapas</button></section>`;
 }
@@ -511,6 +517,7 @@ $('#view').addEventListener('click', e=>{
   const d = e.target.closest('button'); if(!d) return; const ds = d.dataset;
   if(ds.tabGo){ S.tab=ds.tabGo; render(); scrollTo(0,0); return; }
   if(ds.toggle){ S[ds.toggle]=!S[ds.toggle]; render(); return; }
+  if('backup' in ds){ backup(); return; }
   if('savecfg' in ds){ C.url=$('#cfgUrl').value.trim(); C.token=$('#cfgTok').value.trim(); C.err=false; persist(); render(); sync(true); return; }
   if(ds.delexp){ const x=D.expenses.find(y=>y.id===ds.delexp); if(!x) return;
     if(!confirmDel(d)) return;
@@ -525,6 +532,15 @@ $('#view').addEventListener('click', e=>{
   if('addacc' in ds){ const t=$('#newAcc').value.trim(); if(t){ D.accounts.push({id:uid(),name:t,balance:0,ts:Date.now()}); change(); } return; }
   if(ds.adel){ D.accounts=D.accounts.filter(a=>a.id!==ds.adel); change(); return; }
 });
+async function backup(){
+  const name = 'hisaab-backup-' + ymd(new Date()) + '.json';
+  const file = new File([JSON.stringify(D)], name, {type:'application/json'});
+  try{
+    if(navigator.canShare && navigator.canShare({files:[file]})){ await navigator.share({files:[file], title:name}); return; }
+  }catch(e){ if(e && e.name==='AbortError') return; }
+  const a=document.createElement('a'); a.href=URL.createObjectURL(file); a.download=name; document.body.appendChild(a); a.click(); a.remove();
+  toast('Backup file Downloads mein save ho gayi');
+}
 /* delete needs a second tap within 3s, so one stray tap doesn't remove an entry */
 function confirmDel(btn){
   if(btn.dataset.armed){ return true; }

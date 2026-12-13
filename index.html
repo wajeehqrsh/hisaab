@@ -416,6 +416,8 @@ function settingsView(){
     <p class="note">Status: ${!C.url?'Set nahi':C.err?'Error, dobara try karein':C.dirty?'Sync baqi':'Synced'}${C.lastSync?' · Last: '+new Date(C.lastSync).toLocaleString('en-US',{dateStyle:'medium',timeStyle:'short'}):''}</p>
     <p class="note">Data hamesha pehle phone par save hota hai. Net aate hi khud Sheet mein chala jata hai.</p>
     ${C.lastErr?`<p class="note">Aakhri error: ${esc(C.lastErr)}</p>`:''}
+    <div class="row2"><button class="btn ghost" data-synctest style="flex:1">Sync test</button></div>
+    <pre id="testOut" class="note" style="white-space:pre-wrap;margin:8px 0 0"></pre>
   </section>
   <section class="card"><h2>Backup</h2>
     <p class="note" style="margin-top:0">Entries: ${D.expenses.length} · Data size: ${Math.round(JSON.stringify(D).length/1024)} KB</p>
@@ -518,6 +520,7 @@ $('#view').addEventListener('click', e=>{
   if(ds.tabGo){ S.tab=ds.tabGo; render(); scrollTo(0,0); return; }
   if(ds.toggle){ S[ds.toggle]=!S[ds.toggle]; render(); return; }
   if('backup' in ds){ backup(); return; }
+  if('synctest' in ds){ syncTest(); return; }
   if('savecfg' in ds){ C.url=$('#cfgUrl').value.trim(); C.token=$('#cfgTok').value.trim(); C.err=false; persist(); render(); sync(true); return; }
   if(ds.delexp){ const x=D.expenses.find(y=>y.id===ds.delexp); if(!x) return;
     if(!confirmDel(d)) return;
@@ -532,6 +535,17 @@ $('#view').addEventListener('click', e=>{
   if('addacc' in ds){ const t=$('#newAcc').value.trim(); if(t){ D.accounts.push({id:uid(),name:t,balance:0,ts:Date.now()}); change(); } return; }
   if(ds.adel){ D.accounts=D.accounts.filter(a=>a.id!==ds.adel); change(); return; }
 });
+async function syncTest(){
+  const o=$('#testOut'); const log=m=>{ o.textContent += m+'\n'; };
+  o.textContent=''; const url=$('#cfgUrl').value.trim();
+  log('URL length: '+url.length+' · online: '+navigator.onLine);
+  const t = async (name, fn) => { const t0=Date.now(); try{ const r=await fn(); log(name+': OK '+r+' ('+(Date.now()-t0)+'ms)'); }catch(e){ log(name+': FAIL '+(e&&e.name)+' '+(e&&e.message)+' ('+(Date.now()-t0)+'ms)'); } };
+  await t('1 GET', async()=>{ const r=await fetch(url); const x=await r.text(); return r.status+' '+x.slice(0,40); });
+  await t('2 POST pull', async()=>{ const r=await fetch(url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({token:$('#cfgTok').value.trim(),action:'pull'})}); const x=await r.text(); return r.status+' '+x.slice(0,60); });
+  await t('3 POST no-cors', async()=>{ const r=await fetch(url,{method:'POST',mode:'no-cors',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({token:'test',action:'ping'})}); return r.type; });
+  await t('4 POST big', async()=>{ const r=await fetch(url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({token:'test',action:'ping',pad:JSON.stringify(D)})}); const x=await r.text(); return r.status+' '+x.slice(0,60); });
+  log('Done');
+}
 async function backup(){
   const name = 'hisaab-backup-' + ymd(new Date()) + '.json';
   const file = new File([JSON.stringify(D)], name, {type:'application/json'});
